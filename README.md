@@ -9,10 +9,18 @@ Left/Right (or Up/Down, OK/Cancel) switch page:
 
 1. **Stats** – CPU, RAM and GPU meters, network up/down rate, uptime.
 2. **CPU** – load plus a 60 s history graph.
-3. **Network** – download (green) / upload (red) over the last 60 s.
-4. **Disks** – used % and free space for each fixed drive.
+3. **GPU** – a 60 s chart per GPU (see Configure below).
+4. **Network** – download (green) / upload (red) over the last 60 s.
+5. **Disks** – used % and free space for each fixed drive.
 
-GPU info comes from `nvidia-smi` if present (NVIDIA only); otherwise the GPU row says none was found.
+## Configure
+The GPU page chart can be changed in LCD Manager (select Stats, click **Configure...**, or run
+`LCDStats.exe --configure`), or on the LCD with Menu > GPU chart. Choices: 3D, Copy, Video Encode + Decode
+(two charts side by side), Video Encode, Video Decode, GPU Memory, Temperature. Saved to
+`%APPDATA%\Stats\config.json`; the applet reloads it automatically. Temperature is NVIDIA only; the memory chart
+for an integrated GPU counts shared system memory.
+
+GPU temperature comes from `nvidia-smi` if present (NVIDIA only); otherwise the GPU row says none was found.
 
 ## Build / install
 1. `install.cmd` – installs Pillow into `lib\`, writes `%APPDATA%\Stats\Stats.ini` (Python home + script path).

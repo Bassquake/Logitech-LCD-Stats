@@ -41,7 +41,7 @@ class PDH_ITEM(ctypes.Structure):
 
 
 def gpu_adapters():
-    """{luid string as used by the 'GPU Engine' counters: adapter name} from the DirectX registry key."""
+    """{luid string as used by the GPU counters: (adapter name, dedicated video memory bytes)} from the DirectX registry key."""
     import winreg
     found = {}
     try:
@@ -54,53 +54,75 @@ def gpu_adapters():
                 with winreg.OpenKey(root, winreg.EnumKey(root, i)) as k:
                     desc = winreg.QueryValueEx(k, 'Description')[0]
                     luid = winreg.QueryValueEx(k, 'AdapterLuid')[0]
+                    try:
+                        mem = winreg.QueryValueEx(k, 'DedicatedVideoMemory')[0]
+                    except OSError:
+                        mem = 0
             except OSError:
                 continue
             if 'Basic Render' in desc:
                 continue
-            found[f'luid_0x{luid >> 32:08x}_0x{luid & 0xFFFFFFFF:08x}'] = desc
+            found[f'luid_0x{luid >> 32:08x}_0x{luid & 0xFFFFFFFF:08x}'] = (desc, mem)
     return found
 
 
 class GpuLoad:
-    """Per-adapter GPU load from the 'GPU Engine' performance counters (what Task Manager shows)."""
+    """Per-adapter GPU numbers from the 'GPU Engine' / 'GPU Adapter Memory' performance counters
+    (what Task Manager shows)."""
 
     def __init__(self):
         self.pdh = ctypes.WinDLL('pdh')
         self.query = ctypes.c_void_p()
-        self.counter = ctypes.c_void_p()
-        self.ok = (self.pdh.PdhOpenQueryW(None, 0, ctypes.byref(self.query)) == 0 and
-                   self.pdh.PdhAddEnglishCounterW(self.query, r'\GPU Engine(*)\Utilization Percentage', 0,
-                                                  ctypes.byref(self.counter)) == 0)
+        self.ok = self.pdh.PdhOpenQueryW(None, 0, ctypes.byref(self.query)) == 0
+        self.counters = {}
         if self.ok:
+            for key, path in (('engine', r'\GPU Engine(*)\Utilization Percentage'),
+                              ('dedicated', r'\GPU Adapter Memory(*)\Dedicated Usage'),
+                              ('shared', r'\GPU Adapter Memory(*)\Shared Usage')):
+                c = ctypes.c_void_p()
+                if self.pdh.PdhAddEnglishCounterW(self.query, path, 0, ctypes.byref(c)) == 0:
+                    self.counters[key] = c
             self.pdh.PdhCollectQueryData(self.query)
 
+    def _array(self, key):
+        counter = self.counters.get(key)
+        if counter is None:
+            return []
+        size, count = wintypes.DWORD(0), wintypes.DWORD(0)
+        self.pdh.PdhGetFormattedCounterArrayW(counter, 0x200, ctypes.byref(size), ctypes.byref(count), None)
+        if not size.value:
+            return []
+        buf = ctypes.create_string_buffer(size.value)
+        if self.pdh.PdhGetFormattedCounterArrayW(counter, 0x200, ctypes.byref(size), ctypes.byref(count),
+                                                 buf) != 0:
+            return []
+        return [((it.name or '').lower(), it.value) for it in (PDH_ITEM * count.value).from_buffer(buf)]
+
+    @staticmethod
+    def _luid(name):
+        try:
+            return 'luid' + name.split('luid', 1)[1].split('_phys')[0]
+        except IndexError:
+            return None
+
     def read(self):
-        """{luid: utilisation %}: per adapter, the busiest engine type (3D, Copy, ...) summed over processes."""
+        """{luid: {'engines': {engine type: %}, 'dedicated': bytes, 'shared': bytes}}.
+        Engine load is summed over processes (instances look like pid_1_luid_0x.._0x.._phys_0_eng_0_engtype_3d)."""
         if not self.ok or self.pdh.PdhCollectQueryData(self.query) != 0:
             return {}
-        size, count = wintypes.DWORD(0), wintypes.DWORD(0)
-        self.pdh.PdhGetFormattedCounterArrayW(self.counter, 0x200, ctypes.byref(size), ctypes.byref(count), None)
-        if not size.value:
-            return {}
-        buf = ctypes.create_string_buffer(size.value)
-        if self.pdh.PdhGetFormattedCounterArrayW(self.counter, 0x200, ctypes.byref(size), ctypes.byref(count),
-                                                 buf) != 0:
-            return {}
-        items = (PDH_ITEM * count.value).from_buffer(buf)
-        engines = {}   # (luid, engine type) -> summed %
-        for it in items:
-            name = (it.name or '').lower()   # pid_123_luid_0x..._0x..._phys_0_eng_0_engtype_3d
-            try:
-                luid = 'luid' + name.split('luid', 1)[1].split('_phys')[0]
-                etype = name.rsplit('engtype_', 1)[1]
-            except IndexError:
-                continue
-            engines[(luid, etype)] = engines.get((luid, etype), 0.0) + it.value
-        load = {}
-        for (luid, _), v in engines.items():
-            load[luid] = max(load.get(luid, 0.0), min(100.0, v))
-        return load
+        out = {}
+        for name, v in self._array('engine'):
+            luid = self._luid(name)
+            if luid and 'engtype_' in name:
+                eng = out.setdefault(luid, {}).setdefault('engines', {})
+                et = name.rsplit('engtype_', 1)[1]
+                eng[et] = min(100.0, eng.get(et, 0.0) + v)
+        for key in ('dedicated', 'shared'):
+            for name, v in self._array(key):
+                luid = self._luid(name)
+                if luid:
+                    out.setdefault(luid, {})[key] = v
+        return out
 
 
 def _ft(ft):
@@ -122,6 +144,7 @@ class Stats:
         self.gpu = None            # nvidia-smi: dict(name, util, temp, mem_used, mem_total) or None
         self.gpus = []             # [{name, util, temp or None}] for every adapter, integrated first
         self._gpu_load = GpuLoad()
+        self._gpu_hist = {}
         self._adapters = gpu_adapters()
         self._cpu_prev = None
         self._net_prev = None      # (time, total in, total out)
@@ -206,14 +229,37 @@ class Stats:
         self._net_prev = (now, total_in, total_out)
 
     def _sample_gpus(self):
+        """Every adapter: current load, plus 60 s histories (gpu['series'][key]) for the GPU page charts:
+        3d, copy, encode, decode (%), mem (dedicated memory %), temp (deg C, NVIDIA only)."""
         load = self._gpu_load.read()
         gpus = {}
-        for luid, desc in self._adapters.items():   # the registry keeps stale entries: merge same-named adapters
+        for luid, (desc, vram) in self._adapters.items():   # the registry keeps stale entries: merge same-named
             nv = 'NVIDIA' in desc
             g = gpus.setdefault(desc, {'name': desc.replace('NVIDIA ', '').replace('GeForce ', '')
-                                       .replace('(R)', '').strip(), 'util': 0.0, 'nv': nv,
+                                       .replace('(R)', '').strip(), 'util': 0.0, 'nv': nv, 'engines': {},
+                                       'mem_used': 0, 'mem_total': vram, 'shared': 0,
                                        'temp': self.gpu['temp'] if nv and self.gpu else None})
-            g['util'] = max(g['util'], load.get(luid, 0.0))
+            cur = load.get(luid, {})
+            for et, v in cur.get('engines', {}).items():
+                g['engines'][et] = max(g['engines'].get(et, 0.0), v)
+            g['mem_used'] = max(g['mem_used'], cur.get('dedicated', 0))
+            g['shared'] = max(g['shared'], cur.get('shared', 0))
+        for desc, g in gpus.items():
+            e = g['engines']
+            g['util'] = max(e.values(), default=0.0)
+            if g['mem_total'] <= 512 * 2**20:   # integrated: uses system RAM (Windows shares up to half of it)
+                g['mem_used'] += g['shared']
+                g['mem_total'] = self.mem_total // 2
+            mem_pct = 100.0 * g['mem_used'] / g['mem_total'] if g['mem_total'] else 0.0
+            vals = {'3d': e.get('3d', 0.0), 'copy': e.get('copy', 0.0), 'encode': e.get('videoencode', 0.0),
+                    'decode': e.get('videodecode', 0.0), 'mem': mem_pct, 'temp': g['temp']}
+            series = self._gpu_hist.setdefault(desc, {})
+            for key, v in vals.items():
+                if v is not None:
+                    h = series.setdefault(key, [])
+                    h.append(v)
+                    del h[:-self.HISTORY]
+            g['series'] = series
         self.gpus = sorted(gpus.values(), key=lambda g: g['nv'])   # integrated GPU first, like Task Manager
 
     def _sample_gpu(self):
