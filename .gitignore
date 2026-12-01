@@ -7,3 +7,4 @@ bridge/*.ico
 defaults.h
 lib/
 scratch/
+dist/

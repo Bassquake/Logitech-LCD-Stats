@@ -51,6 +51,24 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, PWSTR cmdLine, int show)
 
     home[0] = 0;
     GetPrivateProfileStringW(L"python", L"home", L"", home, MAX_PATH, ini);
+
+    /* Portable bundle: <exe dir>\LCDStats\ (or the exe's own folder) holding stats.pyw and a
+       python\ runtime. If present it wins over the ini, so the exe needs nothing else installed. */
+    {
+        wchar_t root[MAX_PATH], probe[MAX_PATH];
+        const wchar_t *roots[2] = { L"%sLCDStats\\", L"%s" };
+        int r;
+        for (r = 0; r < 2; r++) {
+            swprintf(root, MAX_PATH, roots[r], dir);
+            swprintf(probe, MAX_PATH, L"%spython\\python3.dll", root);
+            if (GetFileAttributesW(probe) == INVALID_FILE_ATTRIBUTES) continue;
+            swprintf(probe, MAX_PATH, L"%sstats.pyw", root);
+            if (GetFileAttributesW(probe) == INVALID_FILE_ATTRIBUTES) continue;
+            swprintf(script, MAX_PATH, L"%sstats.pyw", root);
+            swprintf(home, MAX_PATH, L"%spython", root);
+            break;
+        }
+    }
     if (!home[0]) {
         DWORD err = GetLastError();
         if (GetFileAttributesW(DEFAULT_HOME L"\\python.exe") != INVALID_FILE_ATTRIBUTES) {

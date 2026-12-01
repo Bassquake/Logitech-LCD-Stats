@@ -34,3 +34,12 @@ Log: `%LOCALAPPDATA%\Stats\stats.log` (`LCDStats.exe --debug` logs buttons).
 Preview without an LCD: `python stats.pyw --preview out.png 0` (page 0-3).
 
 See LCDWeather's README for the note on the path LCD Manager records for an applet.
+
+## Portable release
+
+`bridge\build.cmd`, then `powershell -File package.ps1` builds `dist\LCDStats-v<ver>.zip`: the launcher plus a
+`LCDStats\` folder holding the scripts, `lglcd_bridge.dll`, Pillow and a trimmed Python runtime. If
+`LCDStats\python\` sits next to the exe, the launcher uses it and ignores `Stats.ini`, so nothing else
+needs installing (only Logitech LCD Manager). On the target PC, unzip and run `Install.cmd` as administrator;
+it copies the exe and folder into LCD Manager's Applets folder.
+The version comes from `VERSION` in `settings.py`.
