@@ -254,8 +254,12 @@ class App:
         # title line: GPU name (+ temperature) on the right
         name = prefix + g['name'][:34] + (f"  {g['temp']}°C" if g['temp'] is not None and chart != 'temp' else '')
         multi = len(heads) > 1   # two charts side by side: name gets its own line above the values
-        if multi:
+        memtxt = f"Mem {sysinfo.fmt_bytes(g['mem_used'])} / {sysinfo.fmt_bytes(g['mem_total'], 0)}"
+        if multi or small:   # name on the left, memory used / total on the right, values and charts below
+            while len(name) > 8 and d.textlength(name, font=F_SMALL) + d.textlength(memtxt, font=F_SMALL) > x1 - x0 - 10:
+                name = name[:-1]
             d.text((x0, y), name, font=F_SMALL, fill=DIM)
+            d.text((x1 - d.textlength(memtxt, font=F_SMALL), y), memtxt, font=F_SMALL, fill=DIM)
             vy, top = y + 14, y + 36
         else:
             d.text((x1 - d.textlength(name, font=F_SMALL), y + 2), name, font=F_SMALL, fill=DIM)
@@ -277,6 +281,8 @@ class App:
                    font=(F_BIG if single and n == 1 else F_MIDB), fill=col)
             if single and n == 1:   # extra detail line under the big number
                 d.text((cx, y + 56), title + self.gpu_detail(g, chart, hist), font=F_SMALL, fill=DIM)
+                if chart != 'mem':   # (the memory chart's own detail line already says it)
+                    d.text((x1 - d.textlength(memtxt, font=F_SMALL), y + 56), memtxt, font=F_SMALL, fill=DIM)
             gtop = top + (46 if single and n == 1 else 0)
             if cur is None:
                 d.rectangle((cx, gtop, cx + cw, bottom), fill=(12, 18, 34), outline=TRACK)

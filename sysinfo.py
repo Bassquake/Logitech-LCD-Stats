@@ -236,7 +236,7 @@ class Stats:
         for luid, (desc, vram) in self._adapters.items():   # the registry keeps stale entries: merge same-named
             nv = 'NVIDIA' in desc
             g = gpus.setdefault(desc, {'name': desc.replace('NVIDIA ', '').replace('GeForce ', '')
-                                       .replace('(R)', '').strip(), 'util': 0.0, 'nv': nv, 'engines': {},
+                                       .replace('(R)', '').replace(' with Max-Q Design', ' Max-Q').strip(), 'util': 0.0, 'nv': nv, 'engines': {},
                                        'mem_used': 0, 'mem_total': vram, 'shared': 0,
                                        'temp': self.gpu['temp'] if nv and self.gpu else None})
             cur = load.get(luid, {})
