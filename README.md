@@ -7,7 +7,7 @@ Same design as LCDWeather: `LCDStats.exe` is a small launcher hosting Python and
 ## Pages
 Left/Right (or Up/Down, OK/Cancel) switch page:
 
-1. **Overview** – CPU, RAM and GPU meters, network up/down rate, uptime.
+1. **Stats** – CPU, RAM and GPU meters, network up/down rate, uptime.
 2. **CPU** – load plus a 60 s history graph.
 3. **Network** – download (green) / upload (red) over the last 60 s.
 4. **Disks** – used % and free space for each fixed drive.

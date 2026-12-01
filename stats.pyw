@@ -1,6 +1,6 @@
 r"""Stats - PC stats applet for the 320x240 LCD (SpacePilot Pro / G19) via Logitech GamePanel LCD Manager.
 
-Pages (Left/Right or Up/Down to switch): Overview, CPU history, Network history, Disks.
+Pages (Left/Right or Up/Down to switch): Stats, CPU history, Network history, Disks.
 
 Log: %LOCALAPPDATA%\Stats\stats.log  (--debug logs button codes)
 Preview without an LCD: python stats.pyw --preview out.png [page 0-3]
@@ -29,7 +29,7 @@ BG_TOP, BG_BOT = (22, 30, 52), (6, 10, 20)
 FG, DIM, TRACK = (245, 245, 245), (150, 165, 190), (40, 52, 80)
 C_CPU, C_MEM, C_GPU = (80, 170, 255), (255, 190, 60), (120, 220, 130)
 C_DOWN, C_UP = (80, 220, 160), (255, 120, 120)
-PAGES = ['Overview', 'CPU', 'Network', 'Disks']
+PAGES = ['Stats', 'CPU', 'Network', 'Disks']
 
 
 def _font(name, size):
@@ -116,29 +116,32 @@ class App:
         clock = time.strftime('%H:%M')
         d.text((W - 14 - d.textlength(clock, font=F_MID), 8), clock, font=F_MID, fill=DIM)
         d.text((14, 8), PAGES[self.page], font=F_MIDB, fill=FG)
+        up = 'up ' + sysinfo.fmt_uptime(self.stats.uptime)
+        d.text((W - 14 - d.textlength(clock, font=F_MID) - 12 - d.textlength(up, font=F_SMALL), 11), up,
+               font=F_SMALL, fill=DIM)
 
     def meter(self, d, y, label, pct, color, detail):
         d.text((14, y), label, font=F_MIDB, fill=FG)
         d.text((W - 14 - d.textlength(f'{pct:.0f}%', font=F_MIDB), y), f'{pct:.0f}%', font=F_MIDB, fill=FG)
-        d.text((60, y + 3), detail, font=F_SMALL, fill=DIM)
+        d.text((70, y + 3), detail, font=F_SMALL, fill=DIM)
         bar(d, 14, y + 24, W - 28, 10, pct, color)
 
     def overview(self, d):
         s = self.stats
-        self.meter(d, 34, 'CPU', s.cpu, C_CPU, self.cpu_name[:34])
-        self.meter(d, 80, 'RAM', s.mem_pct, C_MEM,
+        self.meter(d, 30, 'CPU', s.cpu, C_CPU, self.cpu_name[:34])
+        self.meter(d, 70, 'RAM', s.mem_pct, C_MEM,
                    f'{sysinfo.fmt_bytes(s.mem_used)} / {sysinfo.fmt_bytes(s.mem_total, 0)}')
-        if s.gpu:
-            g = s.gpu
-            self.meter(d, 126, 'GPU', g['util'], C_GPU,
-                       f"{g['name'][:30]}  {g['temp']}°C")
-        else:
-            d.text((14, 126), 'GPU', font=F_MIDB, fill=DIM)
-            d.text((60, 129), 'no NVIDIA GPU found', font=F_SMALL, fill=DIM)
-        d.text((14, 178), '↓ ' + sysinfo.fmt_rate(s.down), font=F_MID, fill=C_DOWN)
+        gpus = s.gpus[:2]
+        if not gpus:
+            d.text((14, 110), 'GPU', font=F_MIDB, fill=DIM)
+            d.text((70, 113), 'no GPU found', font=F_SMALL, fill=DIM)
+        for i, g in enumerate(gpus):
+            temp = f"  {g['temp']}°C" if g['temp'] is not None else ''
+            self.meter(d, 110 + i * 40, f'GPU {i}' if len(gpus) > 1 else 'GPU', g['util'], C_GPU,
+                       g['name'][:32] + temp)
+        d.text((14, 196), '↓ ' + sysinfo.fmt_rate(s.down), font=F_MID, fill=C_DOWN)
         up = '↑ ' + sysinfo.fmt_rate(s.up)
-        d.text((W - 14 - d.textlength(up, font=F_MID), 178), up, font=F_MID, fill=C_UP)
-        d.text((14, 204), 'Uptime ' + sysinfo.fmt_uptime(s.uptime), font=F_SMALL, fill=DIM)
+        d.text((W - 14 - d.textlength(up, font=F_MID), 196), up, font=F_MID, fill=C_UP)
 
     def cpu_page(self, d):
         s = self.stats
@@ -151,7 +154,7 @@ class App:
         graph(d, (14, 90, W - 14, 190), s.cpu_hist, C_CPU, 100)
         d.text((14, 196), f"RAM {sysinfo.fmt_bytes(s.mem_used)} / {sysinfo.fmt_bytes(s.mem_total, 0)}",
                font=F_SMALL, fill=DIM)
-        d.text((14, 212), f"GPU {s.gpu['util']}%  {s.gpu['temp']}°C" if s.gpu else '', font=F_SMALL, fill=DIM)
+        d.text((14, 212), "GPU " + "  ".join(f"{g['util']:.0f}%" for g in s.gpus), font=F_SMALL, fill=DIM)
 
     def net_page(self, d):
         s = self.stats

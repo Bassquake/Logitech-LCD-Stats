@@ -1,10 +1,14 @@
 """PC statistics via ctypes only (no psutil): CPU, memory, disks, network, uptime, optional NVIDIA GPU."""
 import ctypes
+import logging
+import os
 import string
 import subprocess
+import threading
 import time
 from ctypes import wintypes
 
+log = logging.getLogger('stats.sysinfo')
 k32 = ctypes.WinDLL('kernel32', use_last_error=True)
 k32.GetTickCount64.restype = ctypes.c_uint64
 iph = ctypes.WinDLL('iphlpapi')
@@ -32,6 +36,73 @@ class MIB_IFROW(ctypes.Structure):
                 ('dwDescrLen', wintypes.DWORD), ('bDescr', ctypes.c_ubyte * 256)]
 
 
+class PDH_ITEM(ctypes.Structure):
+    _fields_ = [('name', ctypes.c_wchar_p), ('status', wintypes.DWORD), ('value', ctypes.c_double)]
+
+
+def gpu_adapters():
+    """{luid string as used by the 'GPU Engine' counters: adapter name} from the DirectX registry key."""
+    import winreg
+    found = {}
+    try:
+        root = winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r'SOFTWARE\Microsoft\DirectX')
+    except OSError:
+        return found
+    with root:
+        for i in range(winreg.QueryInfoKey(root)[0]):
+            try:
+                with winreg.OpenKey(root, winreg.EnumKey(root, i)) as k:
+                    desc = winreg.QueryValueEx(k, 'Description')[0]
+                    luid = winreg.QueryValueEx(k, 'AdapterLuid')[0]
+            except OSError:
+                continue
+            if 'Basic Render' in desc:
+                continue
+            found[f'luid_0x{luid >> 32:08x}_0x{luid & 0xFFFFFFFF:08x}'] = desc
+    return found
+
+
+class GpuLoad:
+    """Per-adapter GPU load from the 'GPU Engine' performance counters (what Task Manager shows)."""
+
+    def __init__(self):
+        self.pdh = ctypes.WinDLL('pdh')
+        self.query = ctypes.c_void_p()
+        self.counter = ctypes.c_void_p()
+        self.ok = (self.pdh.PdhOpenQueryW(None, 0, ctypes.byref(self.query)) == 0 and
+                   self.pdh.PdhAddEnglishCounterW(self.query, r'\GPU Engine(*)\Utilization Percentage', 0,
+                                                  ctypes.byref(self.counter)) == 0)
+        if self.ok:
+            self.pdh.PdhCollectQueryData(self.query)
+
+    def read(self):
+        """{luid: utilisation %}: per adapter, the busiest engine type (3D, Copy, ...) summed over processes."""
+        if not self.ok or self.pdh.PdhCollectQueryData(self.query) != 0:
+            return {}
+        size, count = wintypes.DWORD(0), wintypes.DWORD(0)
+        self.pdh.PdhGetFormattedCounterArrayW(self.counter, 0x200, ctypes.byref(size), ctypes.byref(count), None)
+        if not size.value:
+            return {}
+        buf = ctypes.create_string_buffer(size.value)
+        if self.pdh.PdhGetFormattedCounterArrayW(self.counter, 0x200, ctypes.byref(size), ctypes.byref(count),
+                                                 buf) != 0:
+            return {}
+        items = (PDH_ITEM * count.value).from_buffer(buf)
+        engines = {}   # (luid, engine type) -> summed %
+        for it in items:
+            name = (it.name or '').lower()   # pid_123_luid_0x..._0x..._phys_0_eng_0_engtype_3d
+            try:
+                luid = 'luid' + name.split('luid', 1)[1].split('_phys')[0]
+                etype = name.rsplit('engtype_', 1)[1]
+            except IndexError:
+                continue
+            engines[(luid, etype)] = engines.get((luid, etype), 0.0) + it.value
+        load = {}
+        for (luid, _), v in engines.items():
+            load[luid] = max(load.get(luid, 0.0), min(100.0, v))
+        return load
+
+
 def _ft(ft):
     return (ft.dwHighDateTime << 32) | ft.dwLowDateTime
 
@@ -48,12 +119,16 @@ class Stats:
         self.disks = []            # (letter, used_bytes, total_bytes)
         self.down = self.up = 0.0  # bytes/s
         self.uptime = 0
-        self.gpu = None            # dict(name, util, temp, mem_used, mem_total) or None
+        self.gpu = None            # nvidia-smi: dict(name, util, temp, mem_used, mem_total) or None
+        self.gpus = []             # [{name, util, temp or None}] for every adapter, integrated first
+        self._gpu_load = GpuLoad()
+        self._adapters = gpu_adapters()
         self._cpu_prev = None
         self._net_prev = None      # (time, total in, total out)
         self._if = {}              # per-interface 32-bit counters, unwrapped
         self._disk_at = self._gpu_at = 0.0
-        self._gpu_ok = True
+        self.gpu_error = None
+        self._gpu_busy = False
 
     def sample(self):
         self._sample_cpu()
@@ -64,9 +139,10 @@ class Stats:
         if now - self._disk_at > 30:
             self._disk_at = now
             self._sample_disks()
-        if self._gpu_ok and now - self._gpu_at > 2:
+        if now - self._gpu_at > 3:
             self._gpu_at = now
             self._sample_gpu()
+        self._sample_gpus()
         for hist, v in ((self.cpu_hist, self.cpu), (self.net_down_hist, self.down), (self.net_up_hist, self.up)):
             hist.append(v)
             del hist[:-self.HISTORY]
@@ -129,17 +205,42 @@ class Stats:
                 self.up = max(0.0, (total_out - self._net_prev[2]) / dt)
         self._net_prev = (now, total_in, total_out)
 
+    def _sample_gpus(self):
+        load = self._gpu_load.read()
+        gpus = {}
+        for luid, desc in self._adapters.items():   # the registry keeps stale entries: merge same-named adapters
+            nv = 'NVIDIA' in desc
+            g = gpus.setdefault(desc, {'name': desc.replace('NVIDIA ', '').replace('GeForce ', '')
+                                       .replace('(R)', '').strip(), 'util': 0.0, 'nv': nv,
+                                       'temp': self.gpu['temp'] if nv and self.gpu else None})
+            g['util'] = max(g['util'], load.get(luid, 0.0))
+        self.gpus = sorted(gpus.values(), key=lambda g: g['nv'])   # integrated GPU first, like Task Manager
+
     def _sample_gpu(self):
+        """nvidia-smi can take seconds to answer (it wakes a sleeping laptop GPU), so query in a thread."""
+        if self._gpu_busy:
+            return
+        self._gpu_busy = True
+        threading.Thread(target=self._query_gpu, daemon=True).start()
+
+    def _query_gpu(self):
+        exe = os.path.join(os.environ.get('SystemRoot', r'C:\Windows'), 'System32', 'nvidia-smi.exe')
+        if not os.path.exists(exe):
+            exe = os.path.join(os.environ.get('ProgramFiles', ''), 'NVIDIA Corporation', 'NVSMI', 'nvidia-smi.exe')
         try:
             out = subprocess.run(
-                ['nvidia-smi', '--query-gpu=name,utilization.gpu,temperature.gpu,memory.used,memory.total',
-                 '--format=csv,noheader,nounits'], capture_output=True, text=True, timeout=5,
+                [exe, '--query-gpu=name,utilization.gpu,temperature.gpu,memory.used,memory.total',
+                 '--format=csv,noheader,nounits'], capture_output=True, text=True, timeout=30,
                 creationflags=0x08000000).stdout.strip().splitlines()[0]   # CREATE_NO_WINDOW
             name, util, temp, mu, mt = [x.strip() for x in out.split(',')]
             self.gpu = {'name': name.replace('NVIDIA ', '').replace('GeForce ', ''), 'util': int(util),
                         'temp': int(temp), 'mem_used': int(mu) * 2**20, 'mem_total': int(mt) * 2**20}
-        except (OSError, ValueError, IndexError, subprocess.SubprocessError):
-            self.gpu, self._gpu_ok = None, False   # no NVIDIA GPU / nvidia-smi: stop trying
+            self.gpu_error = None
+        except (OSError, ValueError, IndexError, subprocess.SubprocessError) as e:
+            log.warning('nvidia-smi failed: %r', e)
+            self.gpu, self.gpu_error = None, type(e).__name__
+        finally:
+            self._gpu_busy = False
 
 
 def cpu_name():
