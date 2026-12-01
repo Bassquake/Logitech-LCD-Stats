@@ -1,8 +1,10 @@
 # LCDStats
 
 A "Stats" applet for the 320x240 colour LCD on SpacePilot Pro / G19 (Logitech GamePanel LCD Manager).
-Same design as LCDWeather: `LCDStats.exe` is a small launcher hosting Python and running `stats.pyw`;
+`LCDStats.exe` is a small launcher hosting Python and running `stats.pyw`;
 `lglcd_bridge.dll` wraps the LCD SDK. Statistics are read with plain `ctypes` (no psutil), refreshed every second.
+
+![Stats Overall!](https://github.com/Bassquake/Logitech-LCD-Stats/blob/main/assets/stats-01.jpg)
 
 ## Pages
 Left/Right (or Up/Down, OK/Cancel) switch page:
