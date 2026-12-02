@@ -1,8 +1,8 @@
 # LCDStats
 
 A "Stats" applet for the 320x240 colour LCD on SpacePilot Pro / G19 (Logitech GamePanel LCD Manager).
-`LCDStats.exe` is a small launcher hosting Python and running `stats.pyw`;
-`lglcd_bridge.dll` wraps the LCD SDK. Statistics are read with plain `ctypes` (no psutil), refreshed every second.
+It is a single self-contained `LCDStats.exe` written in C++: nothing else to install apart from Logitech LCD
+Manager. Statistics come straight from Windows and are refreshed every second.
 
 ![Stats Overall!](https://github.com/Bassquake/Logitech-LCD-Stats/blob/main/assets/stats-01.jpg)
 
@@ -19,27 +19,35 @@ Left/Right (or Up/Down, OK/Cancel) switch page:
 The GPU page chart can be changed in LCD Manager (select Stats, click **Configure...**, or run
 `LCDStats.exe --configure`), or on the LCD with Menu > GPU chart. Choices: 3D, Copy, Video Encode + Decode
 (two charts side by side), Video Encode, Video Decode, GPU Memory, Temperature. Saved to
-`%APPDATA%\Stats\config.json`; the applet reloads it automatically. Temperature is NVIDIA only; the memory chart
-for an integrated GPU counts shared system memory.
+`%APPDATA%\Stats\config.json`; the applet reloads it automatically. Temperature is NVIDIA only (read through
+`nvml.dll`, which is installed with the NVIDIA driver); the memory chart for an integrated GPU counts shared
+system memory.
 
-GPU temperature comes from `nvidia-smi` if present (NVIDIA only); otherwise the GPU row says none was found.
+## Install
+Unzip a release and run `Install.cmd` as administrator, or copy `LCDStats.exe` (as admin) into
+`C:\Program Files\Logitech\GamePanel Software\LCD Manager\Applets\`. LCD Manager lists it as "Stats" and starts
+it at login.
 
-## Build / install
-1. `install.cmd` – installs Pillow into `lib\`, writes `%APPDATA%\Stats\Stats.ini` (Python home + script path).
-2. `bridge\build.cmd` – builds `lglcd_bridge.dll` and `LCDStats.exe` (needs Visual Studio Build Tools).
-3. Copy `LCDStats.exe` (as admin) to `C:\Program Files\Logitech\GamePanel Software\LCD Manager\Applets\`.
-   LCD Manager lists it as "Stats" and starts it at login.
+LCD Manager records the path of the exe that first registered the applet. If it lists the wrong one, stop the
+applet, right-click it in LCD Manager > Remove, then start the copy in the Applets folder.
 
-Log: `%LOCALAPPDATA%\Stats\stats.log` (`LCDStats.exe --debug` logs buttons).
-Preview without an LCD: `python stats.pyw --preview out.png 0` (page 0-3).
+Log: `%LOCALAPPDATA%\Stats\stats.log` (`LCDStats.exe --debug` also logs buttons).
 
-See LCDWeather's README for the note on the path LCD Manager records for an applet.
+## Build
+Needs Visual Studio Build Tools, and LCD Manager installed (the build unpacks the LCD SDK that ships with it
+into `sdk\`).
 
-## Portable release
+1. `build.cmd` – builds `LCDStats.exe`.
+2. `powershell -ExecutionPolicy Bypass -File package.ps1` – builds the release `dist\LCDStats-v<ver>.zip`.
 
-`bridge\build.cmd`, then `powershell -File package.ps1` builds `dist\LCDStats-v<ver>.zip`: the launcher plus a
-`LCDStats\` folder holding the scripts, `lglcd_bridge.dll`, Pillow and a trimmed Python runtime. If
-`LCDStats\python\` sits next to the exe, the launcher uses it and ignores `Stats.ini`, so nothing else
-needs installing (only Logitech LCD Manager). On the target PC, unzip and run `Install.cmd` as administrator;
-it copies the exe and folder into LCD Manager's Applets folder.
-The version comes from `VERSION` in `settings.py`.
+The version number is set in `version.h`.
+
+Preview a screen without an LCD: `LCDStats.exe --preview C:\path\out.png [0-4|settings|picker] [chart]`.
+
+| File | Contents |
+|---|---|
+| `main.cpp` | LCD SDK connection, main loop, command line |
+| `ui.cpp` | Screens, buttons and drawing (GDI+) |
+| `stats.cpp` | CPU, memory, network, disk and GPU statistics |
+| `settings.cpp` | Settings file and Configure dialog |
+| `app.rc` | Icon, dialog and version information |

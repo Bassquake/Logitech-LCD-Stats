@@ -1,0 +1,57 @@
+#include <windows.h>
+#include "resource.h"
+#include "version.h"
+
+// English (United Kingdom)
+LANGUAGE 0x09, 0x02
+
+// First icon resource is the one Explorer shows for the exe.
+IDI_APP ICON "stats.ico"
+
+IDD_CONFIGURE DIALOGEX 0, 0, 200, 170
+STYLE DS_SETFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+EXSTYLE WS_EX_APPWINDOW
+CAPTION "Stats - Configure"
+FONT 9, "Segoe UI", 400, 0, 1
+BEGIN
+    LTEXT           "GPU page chart", -1, 10, 8, 180, 10
+    AUTORADIOBUTTON "", 1000, 18, 22, 170, 11, WS_GROUP | WS_TABSTOP
+    AUTORADIOBUTTON "", 1001, 18, 35, 170, 11
+    AUTORADIOBUTTON "", 1002, 18, 48, 170, 11
+    AUTORADIOBUTTON "", 1003, 18, 61, 170, 11
+    AUTORADIOBUTTON "", 1004, 18, 74, 170, 11
+    AUTORADIOBUTTON "", 1005, 18, 87, 170, 11
+    AUTORADIOBUTTON "", 1006, 18, 100, 170, 11
+    LTEXT           "Applies to every GPU shown on the GPU page.\nTemperature needs an NVIDIA GPU.", -1, 10, 118, 180, 20
+    DEFPUSHBUTTON   "Save", IDOK, 86, 148, 50, 14, WS_GROUP
+    PUSHBUTTON      "Cancel", IDCANCEL, 140, 148, 50, 14
+END
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION     VER_NUM
+PRODUCTVERSION  VER_NUM
+FILEFLAGSMASK   VS_FFI_FILEFLAGSMASK
+FILEFLAGS       0
+FILEOS          VOS_NT_WINDOWS32
+FILETYPE        VFT_APP
+FILESUBTYPE     0
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "080904b0"
+        BEGIN
+            VALUE "CompanyName",      "LCDStats"
+            VALUE "FileDescription",  "Stats - PC stats applet for Logitech LCD Manager"
+            VALUE "FileVersion",      VER_STR
+            VALUE "InternalName",     "LCDStats"
+            VALUE "LegalCopyright",   "Copyright (C) 2026 LCDStats"
+            VALUE "OriginalFilename", "LCDStats.exe"
+            VALUE "ProductName",      "Stats"
+            VALUE "ProductVersion",   VER_STR
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x809, 1200
+    END
+END
