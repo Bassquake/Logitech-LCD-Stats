@@ -35,16 +35,16 @@ Log: `%LOCALAPPDATA%\Stats\stats.log` (`LCDStats.exe --debug` also logs buttons)
 
 ## Build
 Needs Visual Studio Build Tools, and LCD Manager installed (the build unpacks the LCD SDK that ships with it
-into `sdk\`).
+into `cpp\sdk\`). The source is in `cpp\`.
 
-1. `build.cmd` – builds `LCDStats.exe`.
-2. `powershell -ExecutionPolicy Bypass -File package.ps1` – builds the release `dist\LCDStats-v<ver>.zip`.
+1. `cpp\build.cmd` – builds `cpp\LCDStats.exe`.
+2. `powershell -ExecutionPolicy Bypass -File cpp\package.ps1` – builds the release `cpp\dist\LCDStats-v<ver>.zip`.
 
-The version number is set in `version.h`.
+The version number is set in `cpp\version.h`.
 
 Preview a screen without an LCD: `LCDStats.exe --preview C:\path\out.png [0-4|settings|picker] [chart]`.
 
-| File | Contents |
+| File in `cpp\` | Contents |
 |---|---|
 | `main.cpp` | LCD SDK connection, main loop, command line |
 | `ui.cpp` | Screens, buttons and drawing (GDI+) |
